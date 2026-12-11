@@ -1,0 +1,64 @@
+{{- if eq .Values.redis.strategy "internal" }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "app.name" . }}-redis-data
+  namespace: {{ include "app.namespace" . }}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path-retain
+  resources:
+    requests:
+      storage: {{ .Values.redis.internal.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "app.name" . }}-redis
+  namespace: {{ include "app.namespace" . }}
+  labels:
+    app: {{ include "app.name" . }}-redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ include "app.name" . }}-redis
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: {{ include "app.name" . }}-redis
+    spec:
+      containers:
+        - name: redis
+          image: {{ .Values.redis.internal.image }}
+          ports:
+            - containerPort: 6379
+          command: ["redis-server", "--appendonly", "yes"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: "25m"
+              memory: "64Mi"
+            limits:
+              memory: "256Mi"
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "app.name" . }}-redis-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "app.name" . }}-redis
+  namespace: {{ include "app.namespace" . }}
+spec:
+  ports:
+    - port: 6379
+      targetPort: 6379
+  selector:
+    app: {{ include "app.name" . }}-redis
+{{- end }}

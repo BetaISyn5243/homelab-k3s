@@ -1,0 +1,113 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "app.name" . }}
+  namespace: {{ include "app.namespace" . }}
+  labels:
+    {{- include "app.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  {{- if .Values.strategy }}
+  strategy:
+    {{- toYaml .Values.strategy | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "app.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "app.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- if .Values.image.pullSecret }}
+      imagePullSecrets:
+        - name: {{ .Values.image.pullSecret }}
+      {{- end }}
+      containers:
+        - name: {{ include "app.name" . }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.command }}
+          command:
+            {{- toYaml .Values.command | nindent 12 }}
+          {{- end }}
+          {{- if .Values.args }}
+          args:
+            {{- toYaml .Values.args | nindent 12 }}
+          {{- end }}
+          ports:
+            - containerPort: {{ .Values.containerPort }}
+          {{- if or .Values.env (eq .Values.database.strategy "internal") (eq .Values.redis.strategy "internal") }}
+          env:
+            {{- range $key, $value := .Values.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- if eq .Values.database.strategy "internal" }}
+            - name: DATABASE_HOST
+              value: "{{ include "app.name" . }}-postgres"
+            - name: DATABASE_PORT
+              value: "5432"
+            - name: DATABASE_NAME
+              value: {{ .Values.database.internal.database | quote }}
+            - name: DATABASE_USER
+              value: {{ .Values.database.internal.username | quote }}
+            - name: DATABASE_PASSWORD
+              value: {{ .Values.database.internal.password | quote }}
+            - name: DATABASE_URL
+              value: "postgresql://{{ .Values.database.internal.username }}:{{ .Values.database.internal.password }}@{{ include "app.name" . }}-postgres:5432/{{ .Values.database.internal.database }}"
+            {{- end }}
+            {{- if eq .Values.database.strategy "external" }}
+            - name: DATABASE_HOST
+              value: {{ .Values.database.external.host | quote }}
+            - name: DATABASE_PORT
+              value: {{ .Values.database.external.port | quote }}
+            - name: DATABASE_NAME
+              value: {{ .Values.database.external.database | quote }}
+            {{- end }}
+            {{- if eq .Values.redis.strategy "internal" }}
+            - name: REDIS_HOST
+              value: "{{ include "app.name" . }}-redis"
+            - name: REDIS_PORT
+              value: "6379"
+            - name: REDIS_URL
+              value: "redis://{{ include "app.name" . }}-redis:6379"
+            {{- end }}
+            {{- if eq .Values.redis.strategy "external" }}
+            - name: REDIS_HOST
+              value: {{ .Values.redis.external.host | quote }}
+            - name: REDIS_PORT
+              value: {{ .Values.redis.external.port | quote }}
+            {{- end }}
+          {{- end }}
+          {{- if .Values.envFrom }}
+          envFrom:
+            {{- toYaml .Values.envFrom | nindent 12 }}
+          {{- end }}
+          {{- if .Values.healthCheck.enabled }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.healthCheck.path }}
+              port: {{ include "app.healthCheckPort" . }}
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.healthCheck.path }}
+              port: {{ include "app.healthCheckPort" . }}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          {{- if .Values.persistence.enabled }}
+          volumeMounts:
+            - name: data
+              mountPath: {{ .Values.persistence.mountPath }}
+          {{- end }}
+      {{- if .Values.persistence.enabled }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "app.name" . }}-data
+      {{- end }}

@@ -1,0 +1,76 @@
+# ============================================================
+# Template: How to add a new app to the homelab
+# ============================================================
+#
+# 1. Create a new directory: apps/<app-name>/
+# 2. Copy and customize these two files into that directory:
+#
+# ---- values.yaml ----
+# Customize for your app. Only override what differs from charts/app/values.yaml defaults.
+#
+# app:
+#   name: "my-app"
+#   namespace: "my-app"
+#
+# image:
+#   repository: "git.example.com/your-user/my-app"
+#   tag: "latest"
+#
+# containerPort: 3000
+#
+# ingress:
+#   host: "my-app.example.com"
+#   access: "private"    # private = Tailscale only | public = direct DNS
+#
+# # Uncomment if app needs persistent storage:
+# # persistence:
+# #   enabled: true
+# #   size: "5Gi"
+# #   mountPath: "/data"
+#
+# # Uncomment if app needs its own PostgreSQL:
+# # database:
+# #   strategy: "internal"
+# #   internal:
+# #     database: "myapp"
+# #     username: "myapp"
+# #     password: "changeme"
+#
+# # Uncomment if app needs its own Redis:
+# # redis:
+# #   strategy: "internal"
+#
+# env:
+#   NODE_ENV: "production"
+#
+# ---- argocd-app.yaml ----
+#
+# apiVersion: argoproj.io/v1alpha1
+# kind: Application
+# metadata:
+#   name: my-app
+#   namespace: argocd
+# spec:
+#   project: default
+#   source:
+#     repoURL: http://forgejo-http.forgejo.svc.cluster.local:3000/your-user/homelab.git
+#     path: charts/app
+#     targetRevision: HEAD
+#     helm:
+#       valueFiles:
+#         - ../../apps/my-app/values.yaml
+#   destination:
+#     server: https://kubernetes.default.svc
+#     namespace: my-app
+#   syncPolicy:
+#     automated: { prune: true, selfHeal: true }
+#     syncOptions:
+#       - CreateNamespace=true
+#
+# 3. If using Forgejo registry images, create a registry pull secret in the app namespace:
+#    (Or use SealedSecrets to commit it)
+#
+# 4. Commit and push — ArgoCD will auto-sync the new app.
+#
+# 5. For CI/CD, add .forgejo/workflows/build-and-push.yaml to the app's source repo
+#    (see ci/workflows/build-and-push.yaml for the template)

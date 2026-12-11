@@ -1,0 +1,250 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: service-detail-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  service-detail.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 1,
+      "links": [
+        { "title": "Application Map", "url": "/d/application-map", "type": "link", "icon": "dashboard", "targetBlank": false },
+        { "title": "GeoIP Map", "url": "/d/geoip-map", "type": "link", "icon": "dashboard", "targetBlank": false },
+        { "title": "Client Analysis", "url": "/d/client-analysis", "type": "link", "icon": "dashboard", "targetBlank": false }
+      ],
+      "panels": [
+        {
+          "title": "Request Rate",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "sum(rate(traefik_service_requests_total{service=~\"$service.*\"}[5m]))",
+              "legendFormat": "req/s"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": { "unit": "reqps", "custom": { "fillOpacity": 10, "lineWidth": 2 } },
+            "overrides": []
+          }
+        },
+        {
+          "title": "Error Rate (5xx)",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "sum(rate(traefik_service_requests_total{service=~\"$service.*\", code=~\"5..\"}[5m])) / sum(rate(traefik_service_requests_total{service=~\"$service.*\"}[5m])) * 100",
+              "legendFormat": "5xx %"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "custom": { "fillOpacity": 10, "lineWidth": 2 },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "red", "value": 5 }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "title": "Latency (P50 / P95 / P99)",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.50, sum by(le) (rate(traefik_service_request_duration_seconds_bucket{service=~\"$service.*\"}[5m])))",
+              "legendFormat": "P50"
+            },
+            {
+              "expr": "histogram_quantile(0.95, sum by(le) (rate(traefik_service_request_duration_seconds_bucket{service=~\"$service.*\"}[5m])))",
+              "legendFormat": "P95"
+            },
+            {
+              "expr": "histogram_quantile(0.99, sum by(le) (rate(traefik_service_request_duration_seconds_bucket{service=~\"$service.*\"}[5m])))",
+              "legendFormat": "P99"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": { "unit": "s", "custom": { "fillOpacity": 10, "lineWidth": 2 } },
+            "overrides": []
+          }
+        },
+        {
+          "title": "Status Codes Over Time",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "sum by(code) (rate(traefik_service_requests_total{service=~\"$service.*\"}[5m]))",
+              "legendFormat": "{{ code }}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": { "unit": "reqps", "custom": { "fillOpacity": 10, "lineWidth": 2 } },
+            "overrides": []
+          }
+        },
+        {
+          "title": "Top Paths",
+          "type": "table",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "topk(20, sum by(path) (count_over_time({job=\"traefik-access-logs\", service=~\"$service.*\"} | path != \"\" [$__range])))",
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ]
+        },
+        {
+          "title": "Top Client IPs",
+          "type": "table",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "topk(15, sum by(client_ip, geoip_country_name, geoip_city_name) (count_over_time({job=\"traefik-access-logs\", service=~\"$service.*\"} | client_ip != \"\" [$__range])))",
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "transformations": [
+            { "id": "organize", "options": { "excludeByName": { "Time": true }, "renameByName": { "client_ip": "IP", "geoip_country_name": "Country", "geoip_city_name": "City", "Value": "Requests" } } }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "links": [
+                {
+                  "title": "Analyze IP",
+                  "url": "/d/client-analysis?var-client_ip=${__data.fields.IP}&var-service=${__url_var[service]}",
+                  "targetBlank": false
+                }
+              ]
+            },
+            "overrides": []
+          }
+        },
+        {
+          "title": "Request Origins Map",
+          "type": "geomap",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "topk(50, sum by(geoip_latitude, geoip_longitude, geoip_city_name, geoip_country_name) (count_over_time({job=\"traefik-access-logs\", service=~\"$service.*\"} | geoip_latitude != \"\" [$__range])))",
+              "queryType": "instant"
+            }
+          ],
+          "options": {
+            "view": { "id": "zero", "lat": 30, "lon": 20, "zoom": 2 },
+            "basemap": { "type": "default", "name": "Layer 0" },
+            "layers": [
+              {
+                "type": "markers",
+                "name": "Requests",
+                "config": {
+                  "showLegend": true,
+                  "style": {
+                    "size": { "field": "Value", "min": 3, "max": 15 },
+                    "color": { "field": "Value", "fixed": "dark-orange" },
+                    "opacity": 0.7,
+                    "symbol": "circle"
+                  }
+                },
+                "location": {
+                  "mode": "coords",
+                  "latitude": "geoip_latitude",
+                  "longitude": "geoip_longitude"
+                },
+                "tooltip": true
+              }
+            ],
+            "tooltip": { "mode": "details" }
+          },
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          }
+        },
+        {
+          "title": "Access Logs",
+          "type": "logs",
+          "gridPos": { "h": 10, "w": 24, "x": 0, "y": 24 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "{job=\"traefik-access-logs\", service=~\"$service.*\"}"
+            }
+          ],
+          "options": {
+            "showTime": true,
+            "showLabels": true,
+            "showCommonLabels": false,
+            "wrapLogMessage": false,
+            "prettifyLogMessage": true,
+            "enableLogDetails": true,
+            "sortOrder": "Descending"
+          }
+        },
+        {
+          "title": "Application Logs",
+          "type": "logs",
+          "gridPos": { "h": 10, "w": 24, "x": 0, "y": 34 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "{app=~\"$service.*\"} | logfmt"
+            }
+          ],
+          "options": {
+            "showTime": true,
+            "showLabels": true,
+            "showCommonLabels": false,
+            "wrapLogMessage": false,
+            "prettifyLogMessage": true,
+            "enableLogDetails": true,
+            "sortOrder": "Descending"
+          }
+        }
+      ],
+      "refresh": "30s",
+      "schemaVersion": 39,
+      "tags": ["http", "traefik", "service-detail"],
+      "templating": {
+        "list": [
+          {
+            "current": {},
+            "datasource": { "type": "prometheus", "uid": "prometheus" },
+            "definition": "label_values(traefik_service_requests_total, service)",
+            "name": "service",
+            "label": "Service",
+            "type": "query",
+            "refresh": 2,
+            "regex": "",
+            "sort": 1,
+            "includeAll": false,
+            "multi": false
+          }
+        ]
+      },
+      "time": { "from": "now-1h", "to": "now" },
+      "title": "Service Detail",
+      "uid": "service-detail"
+    }

@@ -1,0 +1,227 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: client-analysis-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  client-analysis.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 1,
+      "links": [
+        { "title": "Application Map", "url": "/d/application-map", "type": "link", "icon": "dashboard", "targetBlank": false },
+        { "title": "HTTP Overview", "url": "/d/http-overview", "type": "link", "icon": "dashboard", "targetBlank": false },
+        { "title": "GeoIP Map", "url": "/d/geoip-map", "type": "link", "icon": "dashboard", "targetBlank": false }
+      ],
+      "panels": [
+        {
+          "title": "Top IPs",
+          "type": "table",
+          "gridPos": { "h": 10, "w": 24, "x": 0, "y": 0 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "topk(25, sum by(client_ip, geoip_country_name, geoip_city_name) (count_over_time({job=\"traefik-access-logs\", service=~\"$service\"} | client_ip != \"\" [$__range])))",
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "transformations": [
+            { "id": "organize", "options": { "excludeByName": { "Time": true }, "renameByName": { "client_ip": "IP", "geoip_country_name": "Country", "geoip_city_name": "City", "Value": "Requests" } } }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "links": [
+                {
+                  "title": "Analyze IP",
+                  "url": "/d/client-analysis?var-client_ip=${__data.fields.IP}&var-service=${__url_var[service]}",
+                  "targetBlank": false
+                }
+              ]
+            },
+            "overrides": [
+              { "matcher": { "id": "byName", "options": "Requests" }, "properties": [{ "id": "custom.displayMode", "value": "gradient-gauge" }, { "id": "color", "value": { "mode": "continuous-BlYlRd" } }] }
+            ]
+          }
+        },
+        {
+          "title": "IP Location",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 6, "x": 0, "y": 10 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "sum by(geoip_country_name, geoip_city_name) (count_over_time({job=\"traefik-access-logs\", service=~\"$service\"} | client_ip = \"$client_ip\" | geoip_country_name != \"\" [$__range]))",
+              "legendFormat": "{{ geoip_city_name }}, {{ geoip_country_name }}",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } },
+            "overrides": []
+          },
+          "options": { "textMode": "name" }
+        },
+        {
+          "title": "IP Request Count",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 6, "x": 6, "y": 10 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "count_over_time({job=\"traefik-access-logs\", service=~\"$service\"} | client_ip = \"$client_ip\" [$__range])",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] } },
+            "overrides": []
+          }
+        },
+        {
+          "title": "IP Error Rate",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 6, "x": 12, "y": 10 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "count_over_time({job=\"traefik-access-logs\", service=~\"$service\", http_status=~\"[45]..\"} | client_ip = \"$client_ip\" [$__range]) / count_over_time({job=\"traefik-access-logs\", service=~\"$service\"} | client_ip = \"$client_ip\" [$__range]) * 100",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 10 },
+                  { "color": "red", "value": 30 }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "title": "Requests Over Time",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 18, "x": 0, "y": 14 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "sum(rate({job=\"traefik-access-logs\", service=~\"$service\"} | client_ip = \"$client_ip\" [5m]))",
+              "legendFormat": "$client_ip"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": { "unit": "reqps", "custom": { "fillOpacity": 10, "lineWidth": 2 } },
+            "overrides": []
+          }
+        },
+        {
+          "title": "Status Distribution",
+          "type": "piechart",
+          "gridPos": { "h": 8, "w": 6, "x": 18, "y": 14 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "sum by(http_status) (count_over_time({job=\"traefik-access-logs\", service=~\"$service\"} | client_ip = \"$client_ip\" [$__range]))",
+              "legendFormat": "{{ http_status }}",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          }
+        },
+        {
+          "title": "Services Accessed",
+          "type": "table",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 22 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "topk(20, sum by(service) (count_over_time({job=\"traefik-access-logs\"} | client_ip = \"$client_ip\" [$__range])))",
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "transformations": [
+            { "id": "organize", "options": { "excludeByName": { "Time": true }, "renameByName": { "service": "Service", "Value": "Requests" } } }
+          ]
+        },
+        {
+          "title": "User Agents",
+          "type": "table",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 22 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "topk(10, sum by(user_agent) (count_over_time({job=\"traefik-access-logs\", service=~\"$service\"} | client_ip = \"$client_ip\" | user_agent != \"\" [$__range])))",
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "transformations": [
+            { "id": "organize", "options": { "excludeByName": { "Time": true }, "renameByName": { "user_agent": "User Agent", "Value": "Requests" } } }
+          ]
+        },
+        {
+          "title": "Access Logs",
+          "type": "logs",
+          "gridPos": { "h": 12, "w": 24, "x": 0, "y": 30 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "{job=\"traefik-access-logs\", service=~\"$service\"} | client_ip = \"$client_ip\""
+            }
+          ],
+          "options": {
+            "showTime": true,
+            "showLabels": true,
+            "showCommonLabels": false,
+            "wrapLogMessage": false,
+            "prettifyLogMessage": true,
+            "enableLogDetails": true,
+            "sortOrder": "Descending"
+          }
+        }
+      ],
+      "refresh": "30s",
+      "schemaVersion": 39,
+      "tags": ["http", "traefik", "client-analysis"],
+      "templating": {
+        "list": [
+          {
+            "name": "client_ip",
+            "label": "Client IP",
+            "type": "textbox",
+            "current": { "value": "" },
+            "options": []
+          },
+          {
+            "current": {},
+            "datasource": { "type": "loki", "uid": "loki" },
+            "definition": "label_values({job=\"traefik-access-logs\"}, service)",
+            "name": "service",
+            "label": "Service",
+            "type": "query",
+            "refresh": 2,
+            "regex": "",
+            "sort": 1,
+            "includeAll": true,
+            "multi": true
+          }
+        ]
+      },
+      "time": { "from": "now-1h", "to": "now" },
+      "title": "Client Analysis",
+      "uid": "client-analysis"
+    }

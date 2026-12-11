@@ -1,0 +1,70 @@
+{{- if eq .Values.database.strategy "internal" }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "app.name" . }}-postgres-data
+  namespace: {{ include "app.namespace" . }}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path-retain
+  resources:
+    requests:
+      storage: {{ .Values.database.internal.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "app.name" . }}-postgres
+  namespace: {{ include "app.namespace" . }}
+  labels:
+    app: {{ include "app.name" . }}-postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ include "app.name" . }}-postgres
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: {{ include "app.name" . }}-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.database.internal.image }}
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: {{ .Values.database.internal.database | quote }}
+            - name: POSTGRES_USER
+              value: {{ .Values.database.internal.username | quote }}
+            - name: POSTGRES_PASSWORD
+              value: {{ .Values.database.internal.password | quote }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "128Mi"
+            limits:
+              memory: "512Mi"
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "app.name" . }}-postgres-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "app.name" . }}-postgres
+  namespace: {{ include "app.namespace" . }}
+spec:
+  ports:
+    - port: 5432
+      targetPort: 5432
+  selector:
+    app: {{ include "app.name" . }}-postgres
+{{- end }}

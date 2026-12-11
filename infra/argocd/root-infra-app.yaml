@@ -1,0 +1,22 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root-infra
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: http://forgejo-http.forgejo.svc.cluster.local:3000/your-user/homelab.git
+    path: .
+    targetRevision: HEAD
+    directory:
+      recurse: true
+      include: '{infra/**/*.yaml,monitoring/**/*.yaml,apps/**/argocd-app.yaml,ci/runner/argocd-app.yaml}'
+      exclude: '{charts/**,apps/**/values.yaml,apps/_template.yaml,apps/_example-*/**,infra/forgejo/values.yaml,ci/workflows/**,ci/registry-auth/**,ci/runner/deployment.yaml,ci/runner/rbac.yaml,ci/runner/secret.yaml}'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true

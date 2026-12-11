@@ -1,0 +1,174 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring-stack
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: 62.1.0
+    helm:
+      values: |
+        prometheusOperator:
+          admissionWebhooks:
+            certManager:
+              enabled: true
+              issuerRef:
+                name: selfsigned-issuer
+                kind: ClusterIssuer
+        grafana:
+          grafana.ini:
+            database:
+              wal: true
+            server:
+              enable_gzip: true
+            dataproxy:
+              max_idle_connections: 100
+              timeout: 30
+              keep_alive_seconds: 30
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          persistence:
+            enabled: true
+            storageClassName: local-path-retain
+            size: 2Gi
+          additionalDataSources:
+            - name: Loki
+              type: loki
+              access: proxy
+              url: http://loki-gateway.monitoring.svc.cluster.local
+              isDefault: false
+              jsonData:
+                maxLines: 1000
+                derivedFields:
+                  - datasourceUid: tempo
+                    matcherRegex: "\"trace_id\":\"(\\w+)\""
+                    name: TraceID
+                    url: "$${__value.raw}"
+            - name: Tempo
+              type: tempo
+              uid: tempo
+              access: proxy
+              url: http://tempo.monitoring.svc.cluster.local:3100
+              isDefault: false
+              jsonData:
+                httpMethod: GET
+                tracesToLogs:
+                  datasourceUid: loki
+                  filterByTraceID: true
+                  tags: ['service']
+                  lokiSearch:
+                    datasourceUid: loki
+                nodeGraph:
+                  enabled: true
+                serviceMap:
+                  datasourceUid: prometheus
+          dashboardProviders:
+            dashboardproviders.yaml:
+              apiVersion: 1
+              providers:
+                - name: custom
+                  orgId: 1
+                  folder: Custom
+                  type: file
+                  disableDeletion: false
+                  editable: true
+                  options:
+                    path: /var/lib/grafana/dashboards/custom
+          dashboards:
+            custom:
+              traefik:
+                gnetId: 17347
+                revision: 9
+                datasource: Prometheus
+              node-exporter:
+                gnetId: 1860
+                revision: 37
+                datasource: Prometheus
+              k8s-networking-pod:
+                gnetId: 12661
+                revision: 1
+                datasource: Prometheus
+          ingress:
+            enabled: true
+            ingressClassName: traefik
+            hosts: ["monitor.example.com"]
+            annotations:
+              traefik.ingress.kubernetes.io/router.entrypoints: websecure
+              traefik.ingress.kubernetes.io/router.tls: "true"
+              traefik.ingress.kubernetes.io/router.middlewares: monitoring-tailscale-only@kubernetescrd
+            tls:
+              - secretName: monitoring-tls
+                hosts: [monitor.example.com]
+        prometheus:
+          prometheusSpec:
+            enableRemoteWriteReceiver: true
+            scrapeInterval: 30s
+            retention: 90d
+            retentionSize: 18GB
+            resources:
+              requests:
+                cpu: 200m
+                memory: 512Mi
+              limits:
+                memory: 1536Mi
+            storageSpec:
+              volumeClaimTemplate:
+                spec:
+                  storageClassName: local-path-retain
+                  accessModes: ["ReadWriteOnce"]
+                  resources:
+                    requests:
+                      storage: 20Gi
+        # These components run differently in K3s; disable to avoid false alerts
+        kubeProxy:
+          enabled: false
+        kubeScheduler:
+          enabled: false
+        kubeControllerManager:
+          enabled: false
+        alertmanager:
+          config:
+            global:
+              resolve_timeout: 5m
+            route:
+              receiver: discord-telegram
+              group_by: ['alertname', 'namespace']
+              group_wait: 30s
+              group_interval: 5m
+              repeat_interval: 4h
+              routes:
+                - receiver: discord-telegram
+                  matchers:
+                    - severity =~ "critical|warning"
+            receivers:
+              - name: discord-telegram
+                discord_configs:
+                  - webhook_url: "https://discord.com/api/webhooks/1477767099651981472/six6ITxq4RgESyPeEtVmkpme9giE7wFzwvjDF2n_desCchMhu-KBm2LKmYTTulb73qOt"
+                    send_resolved: true
+                    title: '{{ if eq .Status "firing" }}🔥 ALERT{{ else }}✅ RESOLVED{{ end }}'
+                    message: |
+                      {{ range .Alerts }}
+                      **{{ .Labels.alertname }}** ({{ .Labels.severity }})
+                      {{ .Annotations.summary }}
+                      {{ .Annotations.description }}
+                      {{ end }}
+                webhook_configs:
+                  # Telegram forwarder
+                  - url: "http://alertmanager-telegram.monitoring.svc.cluster.local:9087/alert"
+                    send_resolved: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true # Required for large resources
+      - Replace=true # Required to get past CRD errors

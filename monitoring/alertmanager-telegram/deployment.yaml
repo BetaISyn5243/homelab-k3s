@@ -1,0 +1,79 @@
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: telegram-bot-secret
+  namespace: monitoring
+type: Opaque
+stringData:
+  TELEGRAM_TOKEN: "CHANGEME"
+  TELEGRAM_CHAT_ID: "CHANGEME"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager-telegram
+  namespace: monitoring
+  labels:
+    app: alertmanager-telegram
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alertmanager-telegram
+  template:
+    metadata:
+      labels:
+        app: alertmanager-telegram
+    spec:
+      containers:
+        - name: alertmanager-telegram
+          image: metalmatze/alertmanager-bot:0.4.3
+          args:
+            - --alertmanager.url=http://monitoring-stack-kube-prom-alertmanager.monitoring.svc.cluster.local:9093
+            - --log.level=info
+            - --store=bolt
+            - --bolt.path=/data/bot.db
+            - --listen.addr=0.0.0.0:9087
+          env:
+            - name: TELEGRAM_ADMIN
+              valueFrom:
+                secretKeyRef:
+                  name: telegram-bot-secret
+                  key: TELEGRAM_CHAT_ID
+            - name: TELEGRAM_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: telegram-bot-secret
+                  key: TELEGRAM_TOKEN
+          ports:
+            - containerPort: 9087
+              name: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager-telegram
+  namespace: monitoring
+  labels:
+    app: alertmanager-telegram
+spec:
+  selector:
+    app: alertmanager-telegram
+  ports:
+    - port: 9087
+      targetPort: http
+      protocol: TCP
+      name: http

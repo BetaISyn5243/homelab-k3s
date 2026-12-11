@@ -1,0 +1,70 @@
+# Reusable Build & Push Workflow for Forgejo Actions
+# Copy this file to your app repo: .forgejo/workflows/build-and-push.yaml
+#
+# Required secrets (set in Forgejo repo settings → Secrets):
+#   REGISTRY_USER     — Forgejo deploy token username
+#   REGISTRY_PASSWORD — Forgejo deploy token password
+#   HOMELAB_TOKEN     — PAT with write access to homelab repo (for image tag update)
+#
+# Required variables (set in Forgejo repo settings → Variables):
+#   APP_NAME          — Name matching the apps/<app-name> folder
+
+name: Build and Push
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set image metadata
+        id: meta
+        run: |
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=git.example.com/${REPO_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+
+      - name: Create registry credentials
+        run: |
+          mkdir -p ${{ github.workspace }}/.docker
+          echo '{"auths":{"git.example.com":{"username":"${{ secrets.REGISTRY_USER }}","password":"${{ secrets.REGISTRY_PASSWORD }}"}}}' > ${{ github.workspace }}/.docker/config.json
+
+      - name: Build and push with Kaniko
+        uses: docker://gcr.io/kaniko-project/executor:latest
+        with:
+          args: >-
+            --context=${{ github.workspace }}
+            --dockerfile=Dockerfile
+            --destination=${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+            --destination=${{ steps.meta.outputs.image }}:latest
+            --cache=true
+            --cache-repo=${{ steps.meta.outputs.image }}/cache
+        env:
+          DOCKER_CONFIG: ${{ github.workspace }}/.docker
+
+      - name: Update image tag in homelab repo
+        run: |
+          APP_NAME="${{ vars.APP_NAME }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+
+          # Clone homelab repo
+          git clone https://x-access-token:${{ secrets.HOMELAB_TOKEN }}@git.example.com/your-user/homelab.git /tmp/homelab
+          cd /tmp/homelab
+
+          # Update the image tag in apps
+          VALUES_FILE="apps/${APP_NAME}/values.yaml"
+          if [ -f "$VALUES_FILE" ]; then
+            sed -i "s|tag:.*|tag: \"${TAG}\"|" "$VALUES_FILE"
+            git config user.name "Forgejo CI"
+            git config user.email "admin@example.com"
+            git add "$VALUES_FILE"
+            git commit -m "ci: update ${APP_NAME} image tag to ${TAG}"
+            git push
+          else
+            echo "Warning: ${VALUES_FILE} not found, skipping tag update"
+          fi

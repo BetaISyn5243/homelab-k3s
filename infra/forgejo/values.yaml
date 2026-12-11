@@ -1,0 +1,70 @@
+global:
+  storageClass: "local-path-retain"
+  security:
+    allowInsecureImages: true
+
+gitea:
+  config:
+    server:
+      DOMAIN: git.example.com
+      SSH_DOMAIN: git.example.com
+      ROOT_URL: https://git.example.com/
+    service:
+      DISABLE_REGISTRATION: false
+    cache: { ADAPTER: redis, HOST: "network:tcp(forgejo-redis-master:6379)" }
+    packages:
+      ENABLED: true
+      CHUNKED_UPLOAD_PATH: "tmp/package-upload"
+    repository:
+      ENABLE_PUSH_MIRROR: true
+    actions:
+      ENABLED: true
+      DEFAULT_ACTIONS_URL: https://github.com
+    session:
+      {
+        PROVIDER: redis,
+        PROVIDER_CONFIG: "network=tcp,addr=forgejo-redis-master:6379,pool_size=100,db=0",
+      }
+
+  ingress:
+    enabled: true
+    className: traefik
+    hosts:
+      - host: git.example.com
+        paths: [{ path: /, pathType: Prefix }]
+    tls:
+      - { secretName: forgejo-tls, hosts: [git.example.com] }
+
+# --- PostgreSQL: official Bitnami chart from Amazon ECR ---
+postgresql-ha: { enabled: false }
+postgresql:
+  enabled: true
+  image:
+    registry: public.ecr.aws
+    repository: bitnami/postgresql
+    tag: 15.8.0-debian-12-r0
+  auth:
+    database: forgejo
+    username: forgejo
+    password: "CHANGEME" # set your own password
+  persistence:
+    enabled: true
+    size: 20Gi
+
+# --- Redis: official Bitnami chart from Amazon ECR ---
+redis-cluster: { enabled: false }
+redis:
+  enabled: true
+  architecture: standalone
+  image:
+    registry: public.ecr.aws
+    repository: bitnami/redis
+    tag: 7.2.5-debian-12-r0
+  master:
+    persistence:
+      enabled: true
+      size: 5Gi
+
+persistence:
+  enabled: true
+  size: 50Gi

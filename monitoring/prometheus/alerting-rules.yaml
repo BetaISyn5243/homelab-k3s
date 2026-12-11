@@ -1,0 +1,208 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: homelab-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring-stack # so kube-prometheus-stack discovers these rules
+spec:
+  groups:
+    # ==================== NODE ALERTS ====================
+    - name: node-alerts
+      rules:
+        - alert: NodeHighCPU
+          expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High node CPU ({{ $labels.instance }})"
+            description: "CPU usage {{ $value | humanize }}%, above 85% for 5 minutes."
+
+        - alert: NodeHighMemory
+          expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High node memory ({{ $labels.instance }})"
+            description: "Memory usage {{ $value | humanize }}%, above 85% for 5 minutes."
+
+        - alert: NodeDiskUsageHigh
+          expr: (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) * 100 > 80
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High disk usage ({{ $labels.instance }})"
+            description: "{{ $labels.mountpoint }} disk usage {{ $value | humanize }}%."
+
+        - alert: NodeDiskFillingUp
+          expr: predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}[6h], 24*3600) < 0
+          for: 30m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Disk will be full within 24 hours ({{ $labels.instance }})"
+            description: "{{ $labels.mountpoint }} fills up within 24 hours at the current rate."
+
+        - alert: NodeNotReady
+          expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Node not ready ({{ $labels.node }})"
+            description: "{{ $labels.node }} has been NotReady for 2 minutes."
+
+    # ==================== POD ALERTS ====================
+    - name: pod-alerts
+      rules:
+        - alert: PodCrashLooping
+          expr: rate(kube_pod_container_status_restarts_total[15m]) * 60 * 15 > 3
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Pod crash loop ({{ $labels.namespace }}/{{ $labels.pod }})"
+            description: "Container {{ $labels.container }} restarted {{ $value | humanize }} times in the last 15 minutes."
+
+        - alert: PodStuckPending
+          expr: kube_pod_status_phase{phase="Pending"} == 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod Pending durumunda ({{ $labels.namespace }}/{{ $labels.pod }})"
+            description: "Pod could not be scheduled for 10 minutes."
+
+        - alert: PodOOMKilled
+          expr: kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
+          for: 0m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Pod OOM Killed ({{ $labels.namespace }}/{{ $labels.pod }})"
+            description: "Container {{ $labels.container }} was killed for running out of memory."
+
+        - alert: PodMemoryNearLimit
+          expr: |
+            container_memory_working_set_bytes{container!=""}
+            / on(namespace, pod, container) group_left kube_pod_container_resource_limits{resource="memory"}
+            * 100 > 90
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod close to its memory limit ({{ $labels.namespace }}/{{ $labels.pod }})"
+            description: "Container {{ $labels.container }} uses {{ $value | humanize }}% of its memory limit."
+
+    # ==================== STORAGE ALERTS ====================
+    - name: storage-alerts
+      rules:
+        - alert: PVCUsageHigh
+          expr: |
+            kubelet_volume_stats_used_bytes
+            / kubelet_volume_stats_capacity_bytes
+            * 100 > 85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High PVC usage ({{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }})"
+            description: "PVC usage {{ $value | humanize }}%."
+
+    # ==================== CLUSTER ALERTS ====================
+    - name: cluster-alerts
+      rules:
+        - alert: KubeAPIServerDown
+          expr: absent(up{job="apiserver"} == 1)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Kubernetes API server unreachable"
+            description: "The API server has not responded for 2 minutes."
+
+        - alert: CoreDNSDown
+          expr: absent(up{job=~".*coredns.*"} == 1)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "CoreDNS unreachable"
+            description: "CoreDNS has not responded for 2 minutes. DNS resolution may be affected."
+
+    # ==================== HTTP SERVICE ALERTS ====================
+    - name: http-service-alerts
+      rules:
+        - alert: ServiceHighErrorRate
+          expr: |
+            (
+              sum by(service) (rate(traefik_service_requests_total{code=~"5.."}[3m]))
+              / sum by(service) (rate(traefik_service_requests_total[3m]))
+            ) * 100 > 5
+          for: 3m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High 5xx error rate on {{ $labels.service }}"
+            description: "5xx error rate on {{ $labels.service }} is {{ $value | humanize }}% over the last 3 minutes."
+
+        - alert: ServiceHighLatency
+          expr: |
+            histogram_quantile(0.95,
+              sum by(service, le) (rate(traefik_service_request_duration_seconds_bucket[5m]))
+            ) > 2
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High latency on {{ $labels.service }}"
+            description: "P95 latency of {{ $labels.service }} is {{ $value | humanize }}s over the last 5 minutes."
+
+        - alert: ServiceDown
+          expr: |
+            (
+              sum by(service) (rate(traefik_service_requests_total{code="503"}[2m]))
+              / sum by(service) (rate(traefik_service_requests_total[2m]))
+            ) * 100 > 50
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Service {{ $labels.service }} unreachable"
+            description: "503 rate on {{ $labels.service }} is {{ $value | humanize }}%; the service is probably down."
+
+    # ==================== APP ALERTS ====================
+    - name: app-alerts
+      rules:
+        - alert: ForgejoDown
+          expr: kube_deployment_status_replicas_available{namespace="forgejo", deployment="forgejo"} == 0
+          for: 3m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Forgejo unreachable"
+            description: "The Forgejo deployment has no running replica."
+
+        - alert: TraefikHighErrorRate
+          expr: |
+            sum(rate(traefik_service_requests_total{code=~"5.."}[5m]))
+            / sum(rate(traefik_service_requests_total[5m]))
+            * 100 > 5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High Traefik 5xx error rate"
+            description: "5xx error rate {{ $value | humanize }}% over the last 5 minutes."
+
+        - alert: CertificateExpiringSoon
+          expr: certmanager_certificate_expiration_timestamp_seconds - time() < 7 * 24 * 3600
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "TLS certificate about to expire ({{ $labels.name }})"
+            description: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in {{ $value | humanizeDuration }}."

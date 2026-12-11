@@ -1,0 +1,20 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: limit-body-size
+  namespace: forgejo
+spec:
+  buffering:
+    maxRequestBodyBytes: 0
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: tailscale-only
+  namespace: forgejo
+spec:
+  ipAllowList:
+    sourceRange:
+      - 100.64.0.0/10
+      - 10.42.0.0/16
+      - 10.43.0.0/16

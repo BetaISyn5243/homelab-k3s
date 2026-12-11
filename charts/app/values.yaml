@@ -1,0 +1,98 @@
+# ============================================================
+# Generic App Helm Chart — Default Values
+# ============================================================
+
+app:
+  name: ""         # (Required) Application name — used for labels, resources
+  namespace: ""    # (Required) Target namespace
+
+image:
+  repository: ""   # e.g. git.example.com/your-user/my-app
+  tag: "latest"
+  pullPolicy: IfNotPresent
+  pullSecret: "forgejo-registry-secret"
+
+replicas: 1
+
+# Deployment strategy (optional, e.g. RollingUpdate with maxUnavailable/maxSurge)
+strategy: {}
+
+# Container port the app listens on
+containerPort: 8080
+
+# Command/args override (optional)
+command: []
+args: []
+
+# Environment variables
+env: {}
+  # KEY: "value"
+
+# Extra environment variables from secrets/configmaps
+envFrom: []
+  # - secretRef:
+  #     name: my-secret
+
+# ---- Ingress & TLS ----
+ingress:
+  enabled: true
+  host: ""          # e.g. myapp.example.com
+  access: "private" # private = Tailscale only | public = direct DNS
+  annotations: {}
+  paths: []          # Default: ["/"], override for path-based routing
+  tlsSecretName: ""  # Default: {app-name}-tls, override to share certs
+
+# Certificate via cert-manager (letsencrypt-cloudflare)
+certificate:
+  enabled: true
+
+# ---- Persistence ----
+persistence:
+  enabled: false
+  size: "1Gi"
+  mountPath: "/data"
+  storageClass: "local-path-retain"
+
+# ---- Database (PostgreSQL) ----
+database:
+  strategy: "none"  # none | internal | external
+  internal:
+    image: "postgres:16-alpine"
+    size: "5Gi"
+    database: "app"
+    username: "app"
+    password: "changeme"
+  external:
+    host: ""
+    port: 5432
+    database: ""
+    existingSecret: ""
+
+# ---- Redis ----
+redis:
+  strategy: "none"  # none | internal | external
+  internal:
+    image: "redis:7-alpine"
+    size: "1Gi"
+  external:
+    host: ""
+    port: 6379
+
+# ---- Resources ----
+resources:
+  requests:
+    cpu: "50m"
+    memory: "128Mi"
+  limits:
+    memory: "512Mi"
+
+# ---- Health Checks ----
+healthCheck:
+  enabled: false
+  path: "/health"
+  port: ""  # defaults to containerPort
+
+# ---- Service ----
+service:
+  type: ClusterIP
+  port: 80

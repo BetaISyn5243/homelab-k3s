@@ -1,0 +1,14 @@
+{{- if and .Values.ingress.enabled .Values.certificate.enabled }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "app.name" . }}-cert
+  namespace: {{ include "app.namespace" . }}
+spec:
+  secretName: {{ include "app.tlsSecretName" . }}
+  issuerRef:
+    name: letsencrypt-cloudflare
+    kind: ClusterIssuer
+  dnsNames:
+    - {{ .Values.ingress.host }}
+{{- end }}

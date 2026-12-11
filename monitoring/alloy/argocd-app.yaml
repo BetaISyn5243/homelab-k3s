@@ -1,0 +1,266 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: alloy
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://grafana.github.io/helm-charts
+    chart: alloy
+    targetRevision: 0.12.0
+    helm:
+      values: |
+        alloy:
+          configMap:
+            content: |
+              // Collect Kubernetes pod logs
+              discovery.kubernetes "pods" {
+                role = "pod"
+              }
+
+              // General pods (all but Traefik)
+              discovery.relabel "pods" {
+                targets = discovery.kubernetes.pods.targets
+
+                // Exclude Traefik pods
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+                  regex         = "traefik"
+                  action        = "drop"
+                }
+
+                // Namespace label
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace"]
+                  target_label  = "namespace"
+                }
+
+                // Pod name label
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_name"]
+                  target_label  = "pod"
+                }
+
+                // Container name label
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_container_name"]
+                  target_label  = "container"
+                }
+
+                // Node name label
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_node_name"]
+                  target_label  = "node"
+                }
+
+                // App label
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_label_app"]
+                  target_label  = "app"
+                }
+
+                // App.kubernetes.io/name label
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+                  target_label  = "app_name"
+                }
+
+                // Log path
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+                  separator     = "/"
+                  target_label  = "__path__"
+                  replacement   = "/var/log/pods/*$1/$2/*.log"
+                }
+              }
+
+              loki.source.kubernetes "pods" {
+                targets    = discovery.relabel.pods.output
+                forward_to = [loki.process.pods.receiver]
+              }
+
+              // Log processing pipeline
+              loki.process "pods" {
+                // CRI log format parse
+                stage.cri {}
+
+                // Drop successful health check logs (failures are kept)
+                stage.match {
+                  selector = "{job=~\".+\"} |~ \"(?i)(healthz|readyz|livez|health.check)\" |~ \"(200|HTTP/[0-9.]+ 200)\""
+                  action   = "drop"
+                  drop_counter_reason = "healthy_health_check"
+                }
+
+                forward_to = [loki.write.default.receiver]
+              }
+
+              // ==================== Traefik Access Log Pipeline ====================
+
+              // Select Traefik pods
+              discovery.relabel "traefik" {
+                targets = discovery.kubernetes.pods.targets
+
+                // Keep only Traefik pods
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+                  regex         = "traefik"
+                  action        = "keep"
+                }
+
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace"]
+                  target_label  = "namespace"
+                }
+
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_name"]
+                  target_label  = "pod"
+                }
+
+                rule {
+                  replacement  = "traefik-access-logs"
+                  target_label = "job"
+                }
+
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+                  separator     = "/"
+                  target_label  = "__path__"
+                  replacement   = "/var/log/pods/*$1/$2/*.log"
+                }
+              }
+
+              loki.source.kubernetes "traefik" {
+                targets    = discovery.relabel.traefik.output
+                forward_to = [loki.process.traefik.receiver]
+              }
+
+              // Traefik JSON access log processing
+              loki.process "traefik" {
+                // CRI log format parse
+                stage.cri {}
+
+                // JSON parse
+                stage.json {
+                  expressions = {
+                    http_method  = "RequestMethod",
+                    path         = "RequestPath",
+                    http_status  = "OriginStatus",
+                    duration     = "Duration",
+                    service      = "ServiceName",
+                    router       = "RouterName",
+                    client_ip    = "ClientAddr",
+                    host         = "RequestHost",
+                    user_agent   = "\"request_User-Agent\"",
+                    trace_id     = "TraceId",
+                    bytes_sent   = "DownstreamContentSize",
+                    request_size = "RequestContentSize",
+                  }
+                }
+
+                // Strip the port from ClientAddr (1.2.3.4:12345 -> 1.2.3.4)
+                stage.replace {
+                  source     = "client_ip"
+                  expression = "(.+):[0-9]+$"
+                  replace    = "${1}"
+                }
+
+                // GeoIP enrichment
+                stage.geoip {
+                  db      = "/geoip/GeoLite2-City.mmdb"
+                  source  = "client_ip"
+                  db_type = "city"
+                }
+
+                // Low cardinality → labels
+                stage.labels {
+                  values = {
+                    http_method = "",
+                    http_status = "",
+                    service     = "",
+                    host        = "",
+                  }
+                }
+
+                // High cardinality → structured metadata
+                stage.structured_metadata {
+                  values = {
+                    path                 = "",
+                    duration             = "",
+                    client_ip            = "",
+                    user_agent           = "",
+                    router               = "",
+                    trace_id             = "",
+                    geoip_country_name   = "",
+                    geoip_country_code   = "",
+                    geoip_city_name      = "",
+                    geoip_latitude       = "geoip_location_latitude",
+                    geoip_longitude      = "geoip_location_longitude",
+                    bytes_sent           = "",
+                    request_size         = "",
+                  }
+                }
+
+                // Drop successful health checks
+                stage.match {
+                  selector = "{job=\"traefik-access-logs\"} |~ \"(?i)(healthz|readyz|livez|ping)\""
+                  action   = "drop"
+                  drop_counter_reason = "traefik_health_check"
+                }
+
+                forward_to = [loki.write.default.receiver]
+              }
+
+              // Send to Loki
+              loki.write "default" {
+                endpoint {
+                  url = "http://loki-gateway.monitoring.svc.cluster.local/loki/api/v1/push"
+                }
+              }
+        controller:
+          type: daemonset
+          initContainers:
+            - name: download-geoip
+              image: busybox:1.36
+              command: ['sh', '-c']
+              args:
+                - |
+                  wget -qO /tmp/geoip.tar.gz \
+                    "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-City&license_key=$(MAXMIND_LICENSE_KEY)&suffix=tar.gz" && \
+                  tar -xzf /tmp/geoip.tar.gz -C /tmp && \
+                  cp /tmp/GeoLite2-City_*/GeoLite2-City.mmdb /geoip/ && \
+                  echo "GeoIP DB downloaded successfully"
+              env:
+                - name: MAXMIND_LICENSE_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: maxmind-license
+                      key: MAXMIND_LICENSE_KEY
+              volumeMounts:
+                - name: geoip-db
+                  mountPath: /geoip
+          volumes:
+            extra:
+              - name: geoip-db
+                emptyDir: {}
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            memory: 512Mi
+        # Volume mount for access to the log files
+        mounts:
+          varlog: true
+          extra:
+            - name: geoip-db
+              mountPath: /geoip
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

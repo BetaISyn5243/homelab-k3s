@@ -1,0 +1,195 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: geoip-map-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  geoip-map.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 1,
+      "links": [
+        { "title": "Application Map", "url": "/d/application-map", "type": "link", "icon": "dashboard", "targetBlank": false },
+        { "title": "HTTP Overview", "url": "/d/http-overview", "type": "link", "icon": "dashboard", "targetBlank": false },
+        { "title": "Client Analysis", "url": "/d/client-analysis", "type": "link", "icon": "dashboard", "targetBlank": false }
+      ],
+      "panels": [
+        {
+          "title": "Unique Countries",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 8, "x": 0, "y": 0 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "count(sum by(geoip_country_name) (count_over_time({job=\"traefik-access-logs\", service=~\"$service\"} | geoip_country_name != \"\" [$__range])))",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } },
+            "overrides": []
+          }
+        },
+        {
+          "title": "Unique Cities",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 8, "x": 8, "y": 0 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "count(sum by(geoip_city_name) (count_over_time({job=\"traefik-access-logs\", service=~\"$service\"} | geoip_city_name != \"\" [$__range])))",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "purple", "value": null }] } },
+            "overrides": []
+          }
+        },
+        {
+          "title": "Unique IPs",
+          "type": "stat",
+          "gridPos": { "h": 4, "w": 8, "x": 16, "y": 0 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "count(sum by(client_ip) (count_over_time({job=\"traefik-access-logs\", service=~\"$service\"} | client_ip != \"\" [$__range])))",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "orange", "value": null }] } },
+            "overrides": []
+          }
+        },
+        {
+          "title": "World Map - Request Origins",
+          "type": "geomap",
+          "gridPos": { "h": 14, "w": 24, "x": 0, "y": 4 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "topk(100, sum by(geoip_latitude, geoip_longitude, geoip_city_name, geoip_country_name) (count_over_time({job=\"traefik-access-logs\", service=~\"$service\"} | geoip_latitude != \"\" [$__range])))",
+              "queryType": "instant"
+            }
+          ],
+          "options": {
+            "view": { "id": "zero", "lat": 30, "lon": 20, "zoom": 2 },
+            "basemap": { "type": "default", "name": "Layer 0" },
+            "layers": [
+              {
+                "type": "markers",
+                "name": "Requests",
+                "config": {
+                  "showLegend": true,
+                  "style": {
+                    "size": { "field": "Value", "min": 3, "max": 20 },
+                    "color": { "field": "Value", "fixed": "dark-orange" },
+                    "opacity": 0.7,
+                    "symbol": "circle"
+                  }
+                },
+                "location": {
+                  "mode": "coords",
+                  "latitude": "geoip_latitude",
+                  "longitude": "geoip_longitude"
+                },
+                "tooltip": true
+              }
+            ],
+            "tooltip": { "mode": "details" }
+          },
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          }
+        },
+        {
+          "title": "Top Countries",
+          "type": "table",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 18 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "topk(20, sum by(geoip_country_name) (count_over_time({job=\"traefik-access-logs\", service=~\"$service\"} | geoip_country_name != \"\" [$__range])))",
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "links": [
+                {
+                  "title": "Client Analysis",
+                  "url": "/d/client-analysis?var-service=${__data.fields.service}",
+                  "targetBlank": false
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "transformations": [
+            { "id": "organize", "options": { "excludeByName": { "Time": true }, "renameByName": { "geoip_country_name": "Country", "Value": "Requests" } } }
+          ]
+        },
+        {
+          "title": "Top Cities",
+          "type": "table",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 18 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "topk(20, sum by(geoip_city_name, geoip_country_name) (count_over_time({job=\"traefik-access-logs\", service=~\"$service\"} | geoip_city_name != \"\" [$__range])))",
+              "legendFormat": "",
+              "queryType": "instant"
+            }
+          ],
+          "transformations": [
+            { "id": "organize", "options": { "excludeByName": { "Time": true }, "renameByName": { "geoip_city_name": "City", "geoip_country_name": "Country", "Value": "Requests" } } }
+          ]
+        },
+        {
+          "title": "Requests by Country Over Time",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": 26 },
+          "datasource": { "type": "loki", "uid": "loki" },
+          "targets": [
+            {
+              "expr": "sum by(geoip_country_name) (rate({job=\"traefik-access-logs\", service=~\"$service\"} | geoip_country_name != \"\" [5m]))",
+              "legendFormat": "{{ geoip_country_name }}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": { "unit": "reqps", "custom": { "fillOpacity": 10, "lineWidth": 2 } },
+            "overrides": []
+          }
+        }
+      ],
+      "refresh": "30s",
+      "schemaVersion": 39,
+      "tags": ["http", "traefik", "geoip"],
+      "templating": {
+        "list": [
+          {
+            "current": {},
+            "datasource": { "type": "loki", "uid": "loki" },
+            "definition": "label_values({job=\"traefik-access-logs\"}, service)",
+            "name": "service",
+            "label": "Service",
+            "type": "query",
+            "refresh": 2,
+            "regex": "",
+            "sort": 1,
+            "includeAll": true,
+            "multi": true
+          }
+        ]
+      },
+      "time": { "from": "now-1h", "to": "now" },
+      "title": "GeoIP Map",
+      "uid": "geoip-map"
+    }
